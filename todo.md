@@ -202,13 +202,58 @@ decisions made:
          passwords are hashed on demand and `password: null` means OAuth-only.
        - usernames/emails get a random suffix even though resetDb already
          cleans up: readable failures, and a forgotten cleanup cannot collide.
-7.9. [done] oauth boundary: /auth/google and /auth/github are NEVER called by
-     the suite (live redirect + real client ids). .env.test carries dummy
-     client ids only so requiring config/passport.js registers the strategies
-     without throwing. the decision logic is tested by calling
-     findOrCreateOAuthUser(profile) directly with fake profiles.
-     STILL OPEN: that decision table (in-window restore / expired refusal /
-     email collision / new user) has not been written yet - add it in step 3.
+7.9. [done] oauth boundary + decision table: tests/oauth.test.js, 15 tests.
+     /auth/google and /auth/github are NEVER called by the suite (live
+     redirect + real client ids). .env.test carries dummy client ids only so
+     requiring config/passport.js registers the strategies without throwing.
+     the decision logic is tested by calling findOrCreateOAuthUser(fake
+     profile) directly, one test per OUTCOME (13 decision points, 14 outcomes)
+     plus a username-collision variant:
+       returning identity: plain return (deepEqual = no write), incoming email
+         owned by another live account, attach a newly-sent email, stamp
+         verification when the provider proves an email already on file
+       soft-deleted identity: in-window restore (same row id, deletedAt null),
+         past-window refusal + deepEqual (NO write). why the whole row: a
+         refusal that quietly clears deletedAt would be a data bug (it would
+         resurrect the account), and a targeted assertion would miss it.
+       new identity: no email (GitHub's '' normalized to null), email on the
+         OTHER provider (refusal names it), email on a password account with
+         an UNVERIFIED claim (refusal = the takeover guard), same with a
+         VERIFIED claim (link: provider/providerId set, emailVerified stamped,
+         password preserved so both logins keep working), same provider but a
+         different providerId (refusal)
+       tombstone email: in-window refusal ("log in to restore it"), past-window
+         refusal ("sign up again" - this is what frees the email for reuse)
+       create: unseen email, username generated from displayName, emailVerified
+         only when the PROVIDER verified, collision gets the _1 suffix
+     assertion rule: refusals assert the exact reason string, because ok:false
+     is the only shape and that message is what reaches the frontend as
+     ?error= (same reasoning as 7.10's exact 401 messages).
+     mutation-checked: adding a displayName write to the returning branch turns
+     exactly one test red, with a deepEqual diff. a test never seen failing is
+     not known to work.
+
+7.9b. [open] CALL-SITE parameter (the one hole 7.9 cannot see). GitHub must
+      pass emailVerifiedByProvider:false (config/passport.js:272); Google
+      computes it from the profile. every test in 7.9 passes that flag
+      explicitly, so flipping the GitHub constant to true leaves all 15 green
+      and the takeover guard silently disappears.
+      objective: one test that calls the REAL strategy verify closure -
+        passport._strategies.github._verify(accessToken, refreshToken,
+        fakeProfile, done)
+      with a fake profile whose email belongs to a PASSWORD account, and assert
+      the login is REFUSED (the password row keeps provider/providerId null),
+      not linked. same shape as 7.9's case 9, but through the closure, so a
+      wrong constant at the call site is caught.
+      trade-off: _verify is private API and a passport major bump could move
+      it. accepted: one test, ~15 lines, mechanical to fix, and it is the only
+      place that parameter is observable.
+      rejected alternative: export the profile->args mapping from
+      config/passport.js and test that instead. it adds an export and a seam
+      to make ten lines testable, and the seam itself needs a test.
+      do NOT extend this to Google's verified-email logic in the same pass:
+      that one is input parsing (emails[0].verified || _json.email_verified),
+      worth its own fake profile with both fields set and both unset.
 
 --- step 3: test cases, in priority order ---
 (line refs predate rewrites; correct them when the tests land, not before)
