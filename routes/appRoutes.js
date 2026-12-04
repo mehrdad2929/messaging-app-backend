@@ -35,6 +35,10 @@ appRouter.use('/', authRouter);
 appRouter.get('/api/health',
     appController.health
 );
+//for testing
+appRouter.get('/ip', (req, res) => {
+    res.json({ ip: req.ip, xff: req.headers['x-forwarded-for'] ?? null });
+});
 //get other user profile
 appRouter.get('/api/profile/:targetUserId',
     readLimiter,
