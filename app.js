@@ -15,7 +15,7 @@ const allowedOrigins = [
     //messagign app frontend deployment url
 ].filter(Boolean);
 //if behind a proxy
-//app.set('trust proxy', 1)
+app.set('trust proxy', 1)
 //for now gonna use moragan
 app.use(morgan('dev'));
 //TODO:gonna use  pino(pino+http) for later(prod)

@@ -58,7 +58,7 @@ G. [decided] branch model: trunk-based. `main` is the only long-lived branch
    consequence: a direct `git push` to main is REJECTED, including one-line
    doc fixes. that is the point. the required check only appears in the
    ruleset dropdown after it has run on a PR at least once.
-F. [wontfix-for-now] app.set('trust proxy', 1) stays commented out.
+F. [done] app.set('trust proxy', 1) stays commented out.
    trigger: the day this deploys behind a proxy, enable it or the rate
    limiter sees one shared IP for all users. it also governs req.ip/req.protocol,
    so logs show the proxy IP too. use 1 (trust exactly one hop), NOT true: true
