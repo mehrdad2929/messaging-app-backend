@@ -15,6 +15,10 @@ async function createTransporter() {
             auth: process.env.SMTP_USER
                 ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
                 : undefined,
+            // Bound a dead/slow SMTP server so signup can't hang on verify().
+            connectionTimeout: 10000,
+            greetingTimeout: 10000,
+            socketTimeout: 15000,
         });
         await transporter.verify(); // fail early if host/credentials are wrong
         return transporter;

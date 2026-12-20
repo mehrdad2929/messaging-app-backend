@@ -5,6 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "postinstall": "prisma generate",
     "test": "node --test --env-file-if-exists=.env.test --test-concurrency=1 tests/",
     "test:file": "node --test --env-file-if-exists=.env.test --test-concurrency=1"
   },
