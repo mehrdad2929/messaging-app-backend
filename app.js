@@ -1,3 +1,6 @@
+// Eagerly register OAuth strategies here too: Vercel's Express entry is app.js,
+// so server.js (and its require of this file) never runs there.
+require('./config/passport');
 const express = require('express');
 const appRouter = require('./routes/appRoutes');
 const prisma = require('./db/prisma');
