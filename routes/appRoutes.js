@@ -35,6 +35,7 @@ appRouter.use('/', authRouter);
 appRouter.get('/api/health',
     appController.health
 );
+appRouter.get('/api/cron/sweep', appController.cronSweep);
 //for testing
 appRouter.get('/ip', (req, res) => {
     res.json({ ip: req.ip, xff: req.headers['x-forwarded-for'] ?? null });

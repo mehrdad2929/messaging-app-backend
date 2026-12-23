@@ -5,7 +5,27 @@ const { ok, created, httpError } = require('../utils/respond');
 const { issueCodeForUser } = require('../utils/verification');
 // Deletion grace window (todo.md O): deleteUser starts it, the sweep/lazy
 // checks end it.
-const { GRACE_DAYS, graceEndedAt } = require('../utils/accountLifecycle');
+const { GRACE_DAYS, graceEndedAt, anonymizeExpiredUsers } = require('../utils/accountLifecycle');
+const crypto = require('node:crypto');
+// Vercel Cron sends GET with Authorization: Bearer $CRON_SECRET (only when
+// CRON_SECRET is set on the project). Timing-safe compare, fail closed if unset.
+exports.cronSweep = async (req, res, next) => {
+    try {
+        const secret = process.env.CRON_SECRET;
+        const expected = secret ? `Bearer ${secret}` : '';
+        const actual = req.headers.authorization || '';
+        const authorized = expected !== ''
+            && Buffer.byteLength(actual) === Buffer.byteLength(expected)
+            && crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+        if (!authorized) {
+            throw httpError(401, 'Unauthorized');
+        }
+        const anonymized = await anonymizeExpiredUsers();
+        return ok(res, { anonymized });
+    } catch (error) {
+        next(error);
+    }
+};
 exports.health = async (req, res) => {
     const checks = {
         server: 'ok', // if we're executing this, Express is definitionally up
