@@ -60,4 +60,18 @@ async function issueCodeForUser(userId) {
     return code;
 }
 
-module.exports = { issueCodeForUser, RESEND_COOLDOWN_SECONDS, CODE_TTL_MINUTES, MAX_ATTEMPTS };
+// Used by the daily Vercel cron: verifyCode only sets consumedAt and expired
+// unused codes for untouched users are never replaced, so they would linger forever.
+async function pruneVerificationCodes() {
+    const { count } = await prisma.verificationCode.deleteMany({
+        where: {
+            OR: [
+                { consumedAt: { not: null } },
+                { expiresAt: { lte: new Date() } },
+            ],
+        },
+    });
+    return count;
+}
+
+module.exports = { issueCodeForUser, pruneVerificationCodes, RESEND_COOLDOWN_SECONDS, CODE_TTL_MINUTES, MAX_ATTEMPTS };

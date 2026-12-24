@@ -2,7 +2,7 @@ const prisma = require('../db/prisma');
 const { matchedData } = require('express-validator');
 const { Role, ConversationType } = require('../generated/prisma')
 const { ok, created, httpError } = require('../utils/respond');
-const { issueCodeForUser } = require('../utils/verification');
+const { issueCodeForUser, pruneVerificationCodes } = require('../utils/verification');
 // Deletion grace window (todo.md O): deleteUser starts it, the sweep/lazy
 // checks end it.
 const { GRACE_DAYS, graceEndedAt, anonymizeExpiredUsers } = require('../utils/accountLifecycle');
@@ -21,7 +21,8 @@ exports.cronSweep = async (req, res, next) => {
             throw httpError(401, 'Unauthorized');
         }
         const anonymized = await anonymizeExpiredUsers();
-        return ok(res, { anonymized });
+        const prunedCodes = await pruneVerificationCodes();
+        return ok(res, { anonymized, prunedCodes });
     } catch (error) {
         next(error);
     }

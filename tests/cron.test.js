@@ -53,7 +53,7 @@ test('cron sweep anonymizes expired tombstones only and is idempotent', async ()
         .set('Authorization', `Bearer ${SECRET}`);
 
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body, { anonymized: 1 });
+    assert.deepEqual(res.body, { anonymized: 1, prunedCodes: 0 });
 
     const expiredAfter = await prisma.user.findUnique({ where: { id: expired.id } });
     assert.match(expiredAfter.username, new RegExp(`^deleted_${expired.id}_`));
@@ -68,5 +68,44 @@ test('cron sweep anonymizes expired tombstones only and is idempotent', async ()
         .get('/api/cron/sweep')
         .set('Authorization', `Bearer ${SECRET}`);
     assert.equal(second.status, 200);
-    assert.deepEqual(second.body, { anonymized: 0 });
+    assert.deepEqual(second.body, { anonymized: 0, prunedCodes: 0 });
+});
+
+test('cron sweep prunes expired and consumed verification codes but keeps live ones', async () => {
+    const user = await createUser();
+    const now = Date.now();
+
+    const expired = await prisma.verificationCode.create({
+        data: {
+            userId: user.id,
+            codeHash: 'hash_expired',
+            expiresAt: new Date(now - 1000),
+        },
+    });
+    const consumed = await prisma.verificationCode.create({
+        data: {
+            userId: user.id,
+            codeHash: 'hash_consumed',
+            expiresAt: new Date(now + 60000),
+            consumedAt: new Date(now),
+        },
+    });
+    const live = await prisma.verificationCode.create({
+        data: {
+            userId: user.id,
+            codeHash: 'hash_live',
+            expiresAt: new Date(now + 60000),
+        },
+    });
+
+    const res = await request(app)
+        .get('/api/cron/sweep')
+        .set('Authorization', `Bearer ${SECRET}`);
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { anonymized: 0, prunedCodes: 2 });
+
+    const remaining = await prisma.verificationCode.findMany({ select: { id: true } });
+    assert.deepEqual(remaining.map((c) => c.id), [live.id]);
+    assert.ok(expired.id !== live.id && consumed.id !== live.id);
 });
