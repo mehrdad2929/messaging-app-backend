@@ -13,3 +13,9 @@ generated/
 # Logs
 logs
 *.log
+.vercel
+.env*
+
+# local scratch files
+swap.md
+test-mail.js
