@@ -38,11 +38,15 @@ O. [decided: C-lite grace window - built] deleteUser only sets deletedAt; the
    picture/provider/providerId -> null, password untouched, id PRESERVED so
    Message/MessageRead/participant FKs keep working and history survives).
    Expiry happens LAZILY wherever a tombstone blocks something (signup 409
-   check, OAuth identity/email refusals) plus a daily sweep in server.js so
-   untouched rows expire too. Login deliberately does NOT lazily anonymize an
-   expired tombstone: it returns a plain 401 with no write. An expired OAuth
-   identity is REFUSED ("sign up again"), never silently turned into a fresh
-   empty account - login intent is not signup intent.
+   check, OAuth identity/email refusals) plus a daily sweep so untouched rows
+   expire too: Vercel cron /api/cron/sweep (vercel.json, 03:00 UTC, GET with
+   Bearer CRON_SECRET) runs anonymizeExpiredUsers + pruneVerificationCodes
+   (7.27). server.js keeps its own daily timer for local/non-Vercel runs; on
+   Vercel the entry is app.js so server.js never runs there. Login deliberately
+   does NOT lazily anonymize an expired tombstone: it returns a plain 401 with
+   no write. An expired OAuth identity is REFUSED ("sign up again"), never
+   silently turned into a fresh empty account - login intent is not signup
+   intent.
 G. [decided] branch model: trunk-based. `main` is the only long-lived branch
    and the only one CI watches (push + pull_request on main). work happens on
    short-lived feat/* branches merged by PR + squash. `develop` was merged into
@@ -58,12 +62,12 @@ G. [decided] branch model: trunk-based. `main` is the only long-lived branch
    consequence: a direct `git push` to main is REJECTED, including one-line
    doc fixes. that is the point. the required check only appears in the
    ruleset dropdown after it has run on a PR at least once.
-F. [done] app.set('trust proxy', 1) stays commented out.
-   trigger: the day this deploys behind a proxy, enable it or the rate
-   limiter sees one shared IP for all users. it also governs req.ip/req.protocol,
-   so logs show the proxy IP too. use 1 (trust exactly one hop), NOT true: true
-   trusts the whole X-Forwarded-For chain, letting clients spoof their IP and
-   dodge the limiter.
+F. [done] app.set('trust proxy', 1) is ENABLED in app.js. use 1 (trust exactly
+   one hop), NOT true: true trusts the whole X-Forwarded-For chain, letting
+   clients spoof their IP and dodge the limiter. verified via the temporary
+   /ip route on Vercel (req.ip matched the real public IP + xff); /ip removed
+   after in PR #12. it still governs req.ip/req.protocol for logs and rate
+   limits behind the proxy.
 P. [decided, not a task] GitHub never auto-links (basic profile asserts no
    verified email, so the link branch can't trust it). listed so it reads
    as a decision, not a bug. relax by fetching the /user/emails API inside the
@@ -463,13 +467,31 @@ decisions made:
       (NEVER in a real env). SMTP_HOST=127.0.0.1:1 makes the mailer fail fast
       for the same reason. no purge helper was needed: resetDb gives each test
       a fresh user, so only the cooldown test sends twice on purpose.
-# ok opens: ci -> deploy(cd) -> service seperation(refactor) ->frontend(with polling)
-# -> add ws in backend for messaging
+# done: ci (7.18-7.21) -> deploy on Vercel + Neon (prod alias health 200,
+# prisma postinstall, trust proxy=1 verified then /ip removed, daily Vercel
+# cron /api/cron/sweep = tombstone anonymize + OTP prune, CRON_SECRET set;
+# PRs #10-#13). step 4 smoke: signup 201 verificationSent:true + Secure cookie
+# confirmed; only the code entry / inbox confirmation on the smoke account is
+# still pending (username "mehrdad" is held by that unverified test account).
+# ok opens: frontend(with polling) -> service seperation(refactor) -> add ws
+# in backend for messaging
     like this:
         HTTP request  -> route -> controller ----\
                                                   >-> service -> prisma
         socket event  -> realtime handler -------/
-# ->ws(pause and learn more about ws if needed) integeration for frontend (all this while ci/cd)
+# frontend polling FIRST: REST-only, no refactor needed. same-origin Vercel
+# rewrites on the FRONTEND project (/api/*, /auth/* -> backend alias) because
+# *.vercel.app is cross-site and the SameSite=Lax auth cookie is dropped
+# otherwise (this is the cookie fix, not CORS; localhost already has CORS).
+# poll active conversation only (after=<lastId>, ~5s while visible, backoff
+# on 429; readLimiter 100/min/IP, globalLimiter 300/min/IP). handoff:
+# backend-to-frontend-handoff.md
+# service separation BEFORE ws (7.22-7.25). ws is NOT proxied by Vercel
+# rewrites: needs custom domain or short-lived ticket; REST stays history,
+# ws pushes only NEW events; socket handshake must run requireVerified (7.25).
+# deferred, non-blocking: forgot-password (M), smtp failure alerting (J),
+# JWT invalidation (R), DM self-leave (S), OAuth finish (7.9b).
+# ->ws(pause and learn more about ws if needed and challenges regarding vercel+ws) integeration for frontend (all this while ci/cd)
 
 --- step 4: ci (do last, once step 3 is green locally) ---
 run npx prisma migrate in the ci so the migration exist in the ci
@@ -501,13 +523,21 @@ run npx prisma migrate in the ci so the migration exist in the ci
       the same verified check. Gating the HTTP routes doesn't cover it.
       concretely: the Socket.IO handshake must run requireVerified logic,
       not just JWT verification.
-7.26. [open] deletion grace window (C-lite, utils/accountLifecycle.js):
+7.26. [done] deletion grace window (C-lite, utils/accountLifecycle.js):
       deleteUser returns restorableUntil/graceDays; login inside the window
       clears deletedAt and returns reactivated:true; expired tombstone ->
       login 401 with NO write; signup on an expired tombstone's username or
       email anonymizes it and succeeds (in-window -> 409); expired OAuth
       identity -> refused ("sign up again"), not auto-created; anonymize
       keeps id (threads intact) and frees username/email/provider+providerId.
+      daily sweep now runs via the Vercel cron /api/cron/sweep (see flow).
+7.27. [done] periodic prune of VerificationCode rows: used codes keep consumedAt
+      and expired unused codes linger for untouched users (issueCodeForUser only
+      deletes the user's old unused codes when THAT user requests a new one;
+      verifyCode sets consumedAt, never deletes). pruneVerificationCodes()
+      (utils/verification.js) deletes rows with expiresAt <= now OR
+      consumedAt != null; the daily Vercel cron /api/cron/sweep runs it and
+      returns prunedCodes alongside anonymized.
 
 =========================================================================================================================
 8.RESPONSE CONTRACT (what the frontend branches on)
