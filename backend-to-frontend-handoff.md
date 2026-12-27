@@ -361,6 +361,21 @@ client-IP source. Do not hardcode assumptions about rewrite headers.
 6. Polling limits to avoid: don't poll all conversations' message endpoints in
    parallel; don't poll at 1-2s; don't call `/auth/check` repeatedly in a loop;
    don't fetch messages when the tab is hidden.
+7. User search is user-driven, NOT polled:
+   - Do not call `GET /api/users/search` on a timer or for 0-1 trimmed chars;
+     the backend returns 400 for `q` shorter than 2 chars. Show a "type at
+     least 2 characters" hint or empty state instead.
+   - Either wait for a search button / Enter and make one request, or implement
+     live search with a ~250-400ms debounce after the user stops typing.
+   - Abort/cancel the previous request when the query changes or the search
+     UI closes (`AbortController`), and ignore stale out-of-order responses.
+   - It is prefix search only (`ILIKE 'term%'` conceptually), not regex or
+     display-name/email search.
+   - On 429, pause/back off using the `RateLimit` reset header; don't retry in
+     a tight loop. Search shares `readLimiter` (100/min per IP) with message
+     and conversation reads.
+   - Use the selected result's `id` as `targetUserId` when creating a DM or
+     adding a participant.
 
 ## 7. Gaps / things NOT available yet (don't assume)
 
