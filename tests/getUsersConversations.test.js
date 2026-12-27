@@ -7,6 +7,8 @@ const { resetDb } = require('./helpers/db');
 const {
     createVerifiedUser,
     createConversation,
+    createDm,
+    addParticipant,
     createMessage,
     loginAs,
 } = require('./helpers/factories');
@@ -213,6 +215,55 @@ test('only conversations where the user is an active participant are listed', as
     assert.deepEqual(ids(res), expected(c));
     assert.ok(!ids(res).includes(foreign.id));
     assert.ok(!ids(res).includes(left.id));
+});
+
+test('a DM row includes both active participants so the UI can identify the peer', async () => {
+    const me = await createVerifiedUser({
+        username: 'me_dm',
+        displayName: 'Me DM',
+        picture: 'https://example.com/me.png',
+    });
+    const peer = await createVerifiedUser({
+        username: 'peer_dm',
+        displayName: 'Peer DM',
+        picture: null,
+    });
+    await createDm(me, peer);
+
+    const res = await getList(await loginAs(me));
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.conversations.length, 1);
+    assert.deepEqual(res.body.conversations[0].participants, [
+        { id: me.id, username: 'me_dm', displayName: 'Me DM', picture: 'https://example.com/me.png', role: 'MEMBER' },
+        { id: peer.id, username: 'peer_dm', displayName: 'Peer DM', picture: null, role: 'MEMBER' },
+    ]);
+});
+
+test('a group row includes active participant roles and excludes removed participants', async () => {
+    const owner = await createVerifiedUser({ username: 'owner_group' });
+    const admin = await createVerifiedUser({ username: 'admin_group' });
+    const member = await createVerifiedUser({ username: 'member_group' });
+    const removed = await createVerifiedUser({ username: 'removed_group' });
+    const conversation = await createConversation({ createdBy: owner, name: 'group' });
+    await addParticipant(conversation, admin, 'ADMIN');
+    await addParticipant(conversation, member, 'MEMBER');
+    await addParticipant(conversation, removed, 'MEMBER');
+    await prisma.conversationParticipant.update({
+        where: {
+            userId_conversationId: { userId: removed.id, conversationId: conversation.id },
+        },
+        data: { deletedAt: new Date(), deletedById: owner.id },
+    });
+
+    const res = await getList(await loginAs(owner));
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.conversations[0].participants, [
+        { id: owner.id, username: 'owner_group', displayName: owner.displayName, picture: null, role: 'OWNER' },
+        { id: admin.id, username: 'admin_group', displayName: admin.displayName, picture: null, role: 'ADMIN' },
+        { id: member.id, username: 'member_group', displayName: member.displayName, picture: null, role: 'MEMBER' },
+    ]);
 });
 
 test('a new message moves its conversation to the top of the list', async () => {

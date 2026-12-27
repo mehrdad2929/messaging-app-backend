@@ -1,7 +1,8 @@
 # Backend -> Frontend Handoff (polling frontend)
 
-Date: 2026-12-25. Backend repo: `messaging-app-backend` (main at `ebfe0fb`).
-Production API alias: `https://messaging-app-backend-self.vercel.app`.
+Date: 2026-12-27. Backend repo: `messaging-app-backend` (main after the
+frontend-contract pass). Production API alias:
+`https://messaging-app-backend-self.vercel.app`.
 
 ## Current state (what is real right now)
 
@@ -15,7 +16,7 @@ Production API alias: `https://messaging-app-backend-self.vercel.app`.
 - This phase is the polling frontend. WebSockets are NOT built yet. Vercel
   rewrites do not proxy WebSockets; later WS needs a custom domain or a
   short-lived auth ticket. Do not design polling assuming WS is coming next week.
-- Backend tests: `npm test` -> 97/97 pass. Contract source of truth is
+- Backend tests: `npm test` -> 113/113 pass. Contract source of truth is
   `routes/*.js`, `controllers/*.js`, `middlewares/validation.js`, and `tests/`.
 
 Known test-data note: username `mehrdad` is currently held by an unverified
@@ -102,8 +103,9 @@ JWT lives 7 days. There is no refresh endpoint and no token in the response body
 { "username": "alice", "displayName": "Alice", "email": "alice@example.com", "password": "secret123" }
 ```
 
-- Validation: username + displayName required (trimmed non-empty), email valid
-  (normalized trim+lowercase), password min 6.
+- Validation: username trimmed, required, 3-30 chars; displayName trimmed,
+  required, max 50 chars; email valid (normalized trim+lowercase); password
+  min 6.
 - 201 `{ "userId": 1, "authenticated": true, "verificationSent": true }` +
   sets auth cookie. Code is emailed immediately.
 - `verificationSent:false` means the account WAS created but the email send
@@ -114,7 +116,7 @@ JWT lives 7 days. There is no refresh endpoint and no token in the response body
 
 ### Login
 `POST /auth/login` body `{ "username": "...", "password": "..." }`.
-Username ONLY (not email). 200:
+Username ONLY (not email); the backend trims surrounding whitespace. 200:
 
 ```json
 { "userId": 1, "authenticated": true, "emailVerified": true }
@@ -129,8 +131,11 @@ Username ONLY (not email). 200:
 ### Check auth
 `GET /auth/check` requires cookie. 200
 `{ "authenticated": true, "user": { "id", "username", "emailVerified": bool, ...jwt claims } }`.
-Use this on app boot and after login to learn whether the email is verified.
-401 means clear local auth state and show login.
+`username` and `emailVerified` are re-read from the DB on every request, so a
+rename or verification is reflected immediately without re-login. Use this on
+app boot and after login to learn whether the email is verified (use
+`GET /api/user` for the full profile). 401 means clear local auth state and
+show login.
 
 ### Email OTP
 - `POST /auth/request-code` requires cookie, no body. 201 `{ "message": "..." }`
@@ -168,8 +173,15 @@ OAuth buttons for this frontend phase.
 ### User
 - `GET /api/user` -> 200 `{ "user": { id, username, email, displayName, picture, provider, createdAt, deletedAt } }`.
   (Unverified -> 403; no/deleted token -> 401.)
-- `GET /api/profile/:targetUserId` -> 200 `{ "user": { id, username, email, displayName, picture, deletedAt } }`;
-  404 if missing/deleted. It returns email - don't render other users' email.
+- `GET /api/users/search?q=<term>&limit=20` -> 200
+  `{ "users": [{ "id", "username", "displayName", "picture" }] }`.
+  Case-insensitive username PREFIX match, sorted by username ascending.
+  `q` is trimmed and must be 2-30 chars; `limit` is optional, 1-50, default 20.
+  Excludes soft-deleted users and the caller; returns no email. No pagination
+  beyond `limit`; 400 for missing/short/long `q` or bad `limit`.
+- `GET /api/profile/:targetUserId` -> 200
+  `{ "user": { id, username, displayName, picture } }`; 404 if missing/deleted.
+  Public fields only (no email, no deletedAt).
 - `POST /api/user` (NO verified gate - an unverified typo'd email must stay fixable) body any of:
   `newUsername` (3-30), `newDisplayName` (1-50), `newEmail` (valid email, normalized),
   `newPicture` (string; not currently validated as a URL).
@@ -183,12 +195,16 @@ OAuth buttons for this frontend phase.
 
 ### Conversations
 - `GET /api/conversations?limit=30&before=<cursor>&after=<cursor>` ->
-  `{ "conversations": [{ "id", "name", "conversationType": "DM|GROUPCHAT|CHANNEL", "lastMessageAt" }], "nextCursor": "<ms>_<id>" | null, "hasMore": bool }`.
+  `{ "conversations": [{ "id", "name", "conversationType": "DM|GROUPCHAT|CHANNEL", "lastMessageAt", "participants": [{ "id", "username", "displayName", "picture", "role" }] }], "nextCursor": "<ms>_<id>" | null, "hasMore": bool }`.
   Sorted newest activity first (`lastMessageAt DESC, id DESC`). `before` walks
   older, `after` walks newer; do not send both (400). Default limit 30, max
   100. Cursor is opaque `<epochMillis>_<conversationId>`; only pass nextCursor
-  values from the server. NOTE: list rows have NO participants, no last
-  message text, no unread count.
+  values from the server. `participants` contains ACTIVE participants only
+  (removed participants are omitted), sorted by user id ascending, including
+  the caller; no emails. For a DM, both people are listed with role `MEMBER`,
+  so the UI identifies the peer as the participant whose id differs from the
+  logged-in user. `name` is still null for DMs. No last message text and no
+  unread count.
 - `POST /api/conversations`:
   - DM: `{ "conversationType": "DM", "targetUserId": <id> }` ->
     201 `{ "conversation": {...} }`. Self-DM 403; missing target 404;
@@ -207,15 +223,21 @@ OAuth buttons for this frontend phase.
     participant; 409 if already active; OWNER/ADMIN only.
   - `DELETE /api/conversations/:conversationId/participants/:targetUserId` ->
     200 `{ "conversationParticipant": {...} }`. MEMBER can remove only self;
-    ADMIN can remove MEMBER/self but not OWNER; OWNER can remove others. DM
-    removal is 403 even for self (DM self-leave is deferred).
+    ADMIN can remove MEMBER/self but not OWNER or another ADMIN; OWNER can
+    remove others. DM removal is 403 even for self (DM self-leave is deferred).
   - `POST .../participants/:targetUserId/promote` -> 200
     `{ "conversationParticipant": { id, userId, conversationId, role } }`
     (MEMBER -> ADMIN; not further; caller must be ADMIN/OWNER).
   - `POST .../participants/:targetUserId/demote` -> 200 same shape
-    (ADMIN/OWNER -> MEMBER; MEMBER cannot demote further); caller ADMIN/OWNER.
-  There is NO endpoint to GET the participant list. Don't build a member list
-  unless that endpoint is added later.
+    (ADMIN -> MEMBER; MEMBER cannot be demoted further, 409). Only the OWNER
+    can demote an ADMIN. The OWNER can never be demoted (including by
+    themselves), and an ADMIN cannot demote an ADMIN - both are 403. Caller
+    must be ADMIN/OWNER.
+  There is no standalone GET conversation details or GET participant-list
+  endpoint; participants come on each `GET /api/conversations` row. A removed
+  participant disappears on the next list fetch. Call `DELETE .../participants/:id`
+  with the caller's own id for group self-leave, or remove an active participant
+  by id from the list row.
 
 ### Messages
 - `GET /api/conversations/:conversationId/messages?limit=30&before=<id>&after=<id>` ->
@@ -234,8 +256,11 @@ OAuth buttons for this frontend phase.
   `before=<id>` -> older page. Never send both (400). Default limit 30, max 100.
   `nextCursor`: when `hasMore`, it is the oldest message id for a back-walk
   (pass as `before`) or the newest id for a forward-walk (pass as `after`).
-  Soft-deleted messages are filtered out. Must be an active participant:
-  404 conversation missing, 403 not participant. No read-receipt/reaction/edit
+  Soft-deleted messages are filtered out, but incremental polling does NOT
+  report deletions: `?after=` returns only newer visible messages, so a message
+  already rendered on another screen stays until that screen refetches (see
+  polling workaround in section 6). Must be an active participant: 404
+  conversation missing, 403 not participant. No read-receipt/reaction/edit
   data in message rows.
 - `POST /api/conversations/:conversationId/messages` body
   `{ "messageContent": "..." }` (trimmed non-empty, max 5000) -> 201
@@ -268,7 +293,7 @@ Per IP, fixed windows, in-memory store (skipped when `NODE_ENV=test`);
 |---|---|---|
 | `authLimiter` | POST `/auth/signup`, `/auth/login` | 10 / 15 min |
 | `checkLimiter` | GET `/auth/check`, POST `/auth/request-code`, `/auth/verify-code`, `/auth/passwordReset`, `/auth/passwordSetForOAuth` | 60 / min |
-| `readLimiter` | GET `/api/user`, `/api/profile/:id`, `/api/conversations`, `/api/conversations/:id/messages`, GET `/auth/google|github` | 100 / min |
+| `readLimiter` | GET `/api/user`, `/api/users/search`, `/api/profile/:id`, `/api/conversations`, `/api/conversations/:id/messages`, GET `/auth/google|github` | 100 / min |
 | `writeLimiter` | POST `/api/user`, DELETE `/api/user`, participant add/remove/promote/demote, POST `/messages/read` | 30 / min |
 | `conversationLimiter` | POST/DELETE `/api/conversations` | 10 / min |
 | `messageLimiter` | POST `/messages`, `/messages/delete` | 30 / min |
@@ -276,6 +301,16 @@ Per IP, fixed windows, in-memory store (skipped when `NODE_ENV=test`);
 
 On Vercel the in-memory store is per function instance, so limits are not exact
 global counters. Treat them as budgets and back off gracefully.
+
+DEPLOY-TIME GATE (when the frontend rewrite exists): requests proxied through
+the frontend rewrite may reach the backend with a shared proxy IP, which would
+make every user share the authLimiter budget (10 signups/logins per 15 min) and
+globalLimiter. Before relying on limits from the frontend, temporarily log the
+backend-visible `req.ip` plus `x-forwarded-for`, `x-vercel-forwarded-for` and
+`x-real-ip` through the rewrite from two different networks, then remove the
+diagnostic. If the backend sees one shared proxy IP, use separate same-site
+custom subdomains (`app.` + `api.`) or a shared limiter store with a reliable
+client-IP source. Do not hardcode assumptions about rewrite headers.
 
 ## 6. Recommended polling design
 
@@ -301,6 +336,11 @@ global counters. Treat them as budgets and back off gracefully.
      reset `lastSeenId`.
    - Pause polling when the tab is hidden; fetch immediately on focus/visibility
      return and after sending. Stop everything on logout/unmount.
+   - Deletion workaround (MVP): because `?after=` never reports deletes, reload
+     the active conversation's newest page on conversation switch and on window
+     focus (and after a delete action) and replace/dedupe by id, so soft-deleted
+     messages disappear without a full page reload. A changes endpoint/WS event
+     is the proper fix later.
    - Scroll back history: `before=${oldestLoadedId}&limit=30`; prepend older page
      while preserving scroll position.
    - After sending: POST message -> append returned `message` (or invalidate and
@@ -324,11 +364,15 @@ global counters. Treat them as budgets and back off gracefully.
 
 ## 7. Gaps / things NOT available yet (don't assume)
 
-- No user search / find-by-email endpoint; only `GET /api/profile/:targetUserId`
-  when you already know the id. Starting a DM needs `targetUserId`.
-- No GET conversation details/participant list; conversation list has only
-  `id, name, conversationType, lastMessageAt` (no DM peer display name, no
-  last message preview, no unread count, no roles).
+- User search is username-prefix only (`GET /api/users/search`), no email or
+  display-name search, no pagination beyond `limit` (max 50), and it excludes
+  the caller. Starting a DM still needs the selected user's `targetUserId` from
+  search (or from conversation-list participants).
+- No standalone conversation details endpoint. `GET /api/conversations` rows
+  include active `participants` (id, username, displayName, picture, role), but
+  there is no last message preview or unread count.
+- No deletion events for polling (`?after=` is append-only; deletions require
+  the newest-page refetch workaround above until a changes endpoint/WS exists).
 - No GET read receipts / unread counts; read endpoint only writes read state.
 - No message edit/reply/pin/attachment endpoints (only text content + soft delete).
 - DM self-leave is blocked (deferred gap S); DMs cannot be deleted; duplicate DM
@@ -348,8 +392,10 @@ global counters. Treat them as budgets and back off gracefully.
 - Validation: `middlewares/validation.js`
 - Auth middleware / verification gate: `middlewares/auth.js`
 - Rate limits: `middlewares/rateLimiter.js`
-- Tests: `tests/auth.test.js`, `tests/emailVerification.test.js`,
-  `tests/oauth.test.js`, `tests/createConversation.test.js`,
+- Tests: `tests/auth.test.js`, `tests/authInput.test.js`,
+  `tests/emailVerification.test.js`, `tests/oauth.test.js`,
+  `tests/createConversation.test.js`, `tests/participantRoles.test.js`,
+  `tests/profile.test.js`, `tests/userSearch.test.js`,
   `tests/getConversationMessages.test.js`, `tests/getUsersConversations.test.js`,
   `tests/deleteMessage.test.js`, `tests/messagesRead.test.js`,
   `tests/cron.test.js`, `tests/smoke.test.js`
