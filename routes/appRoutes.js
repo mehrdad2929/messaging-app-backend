@@ -19,6 +19,7 @@ const {
     createConversationValidation,
     getConversationMessagesValidation,
     getUsersConversationsValidation,
+    userSearchValidation,
 } = require('../middlewares/validation');
 const appRouter = Router();
 
@@ -36,6 +37,15 @@ appRouter.get('/api/health',
     appController.health
 );
 appRouter.get('/api/cron/sweep', appController.cronSweep);
+//find other users by username
+appRouter.get('/api/users/search',
+    readLimiter,
+    authenticateToken,
+    requireVerified,
+    userSearchValidation,
+    validate,
+    appController.searchUsers
+);
 //get other user profile
 appRouter.get('/api/profile/:targetUserId',
     readLimiter,

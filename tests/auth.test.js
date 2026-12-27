@@ -5,7 +5,7 @@ const request = require('supertest');
 const app = require('../app');
 const prisma = require('../db/prisma');
 const { resetDb } = require('./helpers/db');
-const { createUser, cookieFor } = require('./helpers/factories');
+const { createUser, createVerifiedUser, cookieFor, loginAs } = require('./helpers/factories');
 const { GRACE_DAYS } = require('../utils/accountLifecycle');
 
 // 7.10 - the authentication gate itself.
@@ -36,6 +36,24 @@ test('valid token for a live user -> 200', async () => {
     assert.equal(res.body.authenticated, true);
     assert.equal(res.body.user.id, user.id);
     assert.equal(res.body.user.username, user.username);
+});
+
+test('username rename is reflected by /auth/check without re-login', async () => {
+    const user = await createVerifiedUser({ username: 'before_rename' });
+    const cookie = await loginAs(user);
+
+    const update = await request(app)
+        .post('/api/user')
+        .set('Cookie', cookie)
+        .send({ newUsername: 'after_rename' });
+    assert.equal(update.status, 200);
+
+    const res = await request(app)
+        .get('/auth/check')
+        .set('Cookie', cookie);
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.user.username, 'after_rename');
 });
 
 test('no cookie -> 401 No token provided', async () => {

@@ -486,6 +486,11 @@ decisions made:
 # poll active conversation only (after=<lastId>, ~5s while visible, backoff
 # on 429; readLimiter 100/min/IP, globalLimiter 300/min/IP). handoff:
 # backend-to-frontend-handoff.md
+# backend contract pass done before frontend: profile no longer leaks email,
+# signup limits match profile update + login trims username, /auth/check reads
+# fresh username, owner/admin demote+remove guards, conversation rows include
+# active participants (public fields+role), GET /api/users/search username
+# prefix; deletion polling caveat documented in handoff (113 tests).
 # service separation BEFORE ws (7.22-7.25). ws is NOT proxied by Vercel
 # rewrites: needs custom domain or short-lived ticket; REST stays history,
 # ws pushes only NEW events; socket handshake must run requireVerified (7.25).

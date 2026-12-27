@@ -14,14 +14,18 @@ exports.authenticateToken = async (req, res, next) => {
         // extra filter prisma applies on top, so a soft-deleted user is rejected.
         const dbUser = await prisma.user.findUnique({
             where: { id: decoded.id, deletedAt: null },
-            select: { id: true, emailVerified: true }
+            select: { id: true, username: true, emailVerified: true }
         });
 
         if (!dbUser) {
             return next(httpError(401, 'User no longer exists'));
         }
 
-        req.user = { ...decoded, emailVerified: dbUser.emailVerified !== null };
+        req.user = {
+            ...decoded,
+            username: dbUser.username,
+            emailVerified: dbUser.emailVerified !== null
+        };
         next();
     } catch (err) {
         // jwt.verify throws these two for a bad/expired token, which is the

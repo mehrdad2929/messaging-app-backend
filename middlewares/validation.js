@@ -11,8 +11,14 @@ const isConversationCursor = (value) => {
         && !Number.isNaN(new Date(at).getTime());
 };
 exports.signupValidation = [
-    body('username').trim().notEmpty().withMessage('Username is required'),
-    body('displayName').trim().notEmpty().withMessage('displayname is required'),
+    body('username')
+        .trim()
+        .notEmpty().withMessage('Username is required')
+        .isLength({ min: 3, max: 30 }).withMessage('Username must be between 3 and 30 characters'),
+    body('displayName')
+        .trim()
+        .notEmpty().withMessage('displayname is required')
+        .isLength({ max: 50 }).withMessage('Display name must be at most 50 characters'),
     body('email')
         .customSanitizer(normalizeEmail)
         .isEmail().withMessage('Valid email is required'),
@@ -20,8 +26,19 @@ exports.signupValidation = [
 ];
 
 exports.loginValidation = [
-    body('username').notEmpty().withMessage('Username is required'),
+    body('username').trim().notEmpty().withMessage('Username is required'),
     body('password').notEmpty().withMessage('Password is required')
+];
+exports.userSearchValidation = [
+    query('q')
+        .exists().withMessage('q is required').bail()
+        .isString().withMessage('q must be a string').bail()
+        .trim()
+        .isLength({ min: 2, max: 30 }).withMessage('q must be between 2 and 30 characters'),
+    query('limit')
+        .optional()
+        .isInt({ min: 1, max: 50 }).withMessage('limit must be between 1 and 50')
+        .toInt()
 ];
 exports.verifyCodeValidation = [
     body('code').trim().matches(/^\d{6}$/).withMessage('Code must be 6 digits')

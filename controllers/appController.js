@@ -55,21 +55,43 @@ exports.getProfile = async (req, res, next) => {
         const targetUserId = parseInt(req.params.targetUserId);
         const user = await prisma.user.findUnique({
             where: {
-                id: targetUserId
+                id: targetUserId,
+                deletedAt: null
             },
             select: {
                 id: true,
                 username: true,
-                email: true,
                 displayName: true,
-                picture: true,
-                deletedAt: true
+                picture: true
             }
         });
-        if (!user || user.deletedAt) {
+        if (!user) {
             throw httpError(404, 'no such user!');
         }
         return ok(res, { user });
+    } catch (error) {
+        next(error);
+    }
+};
+exports.searchUsers = async (req, res, next) => {
+    try {
+        const { q, limit } = matchedData(req);
+        const users = await prisma.user.findMany({
+            where: {
+                deletedAt: null,
+                id: { not: req.user.id },
+                username: { startsWith: q, mode: 'insensitive' }
+            },
+            select: {
+                id: true,
+                username: true,
+                displayName: true,
+                picture: true
+            },
+            orderBy: { username: 'asc' },
+            take: Math.min(limit || 20, 50)
+        });
+        return ok(res, { users });
     } catch (error) {
         next(error);
     }
@@ -335,7 +357,25 @@ exports.getUsersConversations = async (req, res, next) => {
 
             },
             select: {
-                id: true, name: true, conversationType: true, lastMessageAt: true
+                id: true,
+                name: true,
+                conversationType: true,
+                lastMessageAt: true,
+                conversationParticipants: {
+                    where: { deletedAt: null },
+                    orderBy: { userId: 'asc' },
+                    select: {
+                        role: true,
+                        user: {
+                            select: {
+                                id: true,
+                                username: true,
+                                displayName: true,
+                                picture: true
+                            }
+                        }
+                    }
+                }
             },
             orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
             // Mirror of the messages endpoint because the display order is
@@ -346,16 +386,26 @@ exports.getUsersConversations = async (req, res, next) => {
             take: goingBack ? pageSize + 1 : -(pageSize + 1)
         })
         const hasMore = rows.length > pageSize;
-        const conversations = hasMore
+        const page = hasMore
             ? (goingBack ? rows.slice(0, pageSize) : rows.slice(1))
             : rows;
         // Cursor is the edge to continue FROM: oldest in the page when going
         // back, newest when going forward. Null when there is no next page.
         const nextCursor = hasMore
             ? encodeConversationCursor(
-                conversations[goingBack ? conversations.length - 1 : 0]
+                page[goingBack ? page.length - 1 : 0]
             )
             : null;
+        const conversations = page.map((row) => {
+            const { conversationParticipants, ...conversation } = row;
+            return {
+                ...conversation,
+                participants: conversationParticipants.map(({ user, role }) => ({
+                    ...user,
+                    role
+                }))
+            };
+        });
         return ok(res, { conversations, nextCursor, hasMore })
     } catch (error) {
         next(error)
@@ -502,6 +552,11 @@ exports.deleteConversationParticipant = async (req, res, next) => {
             }
             if (user.role === Role.ADMIN && targetUser.role === Role.OWNER) {
                 throw httpError(403, "you cannot remove owner as admin in this conversation");
+            }
+            if (user.role === Role.ADMIN
+                && targetUser.role === Role.ADMIN
+                && userId !== targetUserId) {
+                throw httpError(403, "only the owner can remove an admin");
             }
 
             const targetUserDelete = await tx.conversationParticipant.update({
@@ -763,6 +818,13 @@ exports.demoteConversationParticipant = async (req, res, next) => {
                 || jwtUserConversationParticipant.deletedAt
                 || jwtUserConversationParticipant.role === Role.MEMBER) {
                 throw httpError(403, "you are not a admin/owner in this conversation");
+            }
+            if (targetUserConversationParticipant.role === Role.OWNER) {
+                throw httpError(403, "the owner cannot be demoted");
+            }
+            if (jwtUserConversationParticipant.role === Role.ADMIN
+                && targetUserConversationParticipant.role === Role.ADMIN) {
+                throw httpError(403, "only the owner can demote an admin");
             }
             const targetUserDemotion = await tx.conversationParticipant.update({
                 where: { userId_conversationId: { userId: targetUserId, conversationId } },
